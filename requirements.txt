@@ -1,1 +1,6 @@
 pandas
+kagglehub
+requests
+python-dotenv
+fg-data-profiling
+setuptools<82
