@@ -48,22 +48,48 @@ só para ter tempo: a série mensal sai da prata (`pedidos_por_mes`).
 
 ## Como reproduzir
 
+Testado com Python 3.13, no Windows. Os comandos partem da raiz do projeto,
+com o ambiente virtual ativado.
+
+```
+python -m venv .venv
+.venv\Scripts\Activate.ps1          # Windows (PowerShell)
+pip install -r requirements.txt
+```
+
 A ingestão usa um token pessoal do Kaggle, que nunca entra no repositório.
 Crie um arquivo `.env` na raiz com a linha `KAGGLE_API_TOKEN=seu_token`.
 
-Com o ambiente virtual ativado, a partir da raiz do projeto:
+Um comando roda o pipeline inteiro, do Kaggle até a camada Ouro testada:
 
 ```
-pip install -r requirements.txt
-python src/ingerir.py               # bronze: Olist e Brazil Cities
-python src/explorar.py              # relatórios de perfil
-python src/transformar_olist.py     # prata
-python src/transformar_cidades.py   # prata
+python src/pipeline.py                  # todas as etapas
+python src/pipeline.py transformacao    # retoma de uma etapa do meio
 ```
 
-Os Parquets da prata são descartáveis: os comandos acima os reconstroem a
-partir da bronze. O `dados/prata/proveniencia.jsonl` não deve ser apagado: é
-o registro histórico das execuções e não se reconstrói igual.
+As etapas, em ordem, são `ingestao`, `transformacao`, `enriquecimento`,
+`carga` e `modelagem`. Um nome inválido faz o pipeline listar as etapas
+válidas e sair. Retomar do meio evita refazer a ingestão, que baixa cerca de
+130 MB do Kaggle e grava uma bronze nova a cada execução.
+
+O log sai no terminal e em `pipeline.log`, na raiz. Ele não é versionado: o
+registro permanente do que cada camada produziu fica nos arquivos
+`proveniencia.jsonl`.
+
+Depois do pipeline, o painel:
+
+```
+streamlit run dashboard/painel.py
+```
+
+Os Parquets da prata e o banco `dados/ouro/projeto.duckdb` são descartáveis:
+o pipeline os reconstrói a partir da bronze. Os arquivos `proveniencia.jsonl`
+não devem ser apagados: são o registro histórico das execuções e não se
+reconstroem iguais.
+
+Dois scripts ficam fora do pipeline, porque servem para olhar a fonte e não
+produzem dado: `src/ler_dados.py` (confere a estrutura dos pedidos) e
+`src/explorar.py` (relatórios de perfil em `relatorios/`).
 
 ---
 
@@ -71,35 +97,65 @@ o registro histórico das execuções e não se reconstrói igual.
 
 ```
 projeto-TEP/
-├── dados/
+├── src/                        pipeline em Python
+│   ├── pipeline.py             ponto de entrada: roda as etapas em ordem
+│   ├── config.py               caminhos, parâmetros e configuração do log
+│   ├── ingerir.py              bronze: Olist e Brazil Cities, via kagglehub
+│   ├── transformar_olist.py    prata: 8 tabelas do Olist
+│   ├── transformar_cidades.py  prata: municípios
+│   ├── enriquecer.py           prata: junta itens, pedidos, avaliações,
+│   │                           clientes, produtos e municípios
+│   ├── carga.py                copia a prata para o DuckDB e confere a Ouro
+│   ├── limpeza.py              funções de limpeza de uma tabela
+│   ├── juncao.py               funções de junção entre duas tabelas
+│   ├── explorar.py             relatórios de perfil, fora do pipeline
+│   └── ler_dados.py            conferência de estrutura, fora do pipeline
+├── ecox14/                     projeto dbt: a camada Ouro
+│   ├── dbt_project.yml
+│   ├── profiles.yml            conexão do dbt com o DuckDB, caminho relativo
+│   ├── models/                 dim_municipio, dim_produto, fato_item,
+│   │   │                       vw_item_completo
+│   │   ├── sources.yml         tabelas da prata que o dbt lê
+│   │   └── schema.yml          descrição e testes de cada coluna
+│   └── tests/                  testes escritos à mão (grão e coerência)
+├── dashboard/                  painel Streamlit, fora do pipeline
+│   ├── painel.py               só a tela
+│   └── consultas.py            o SQL do painel, uma função por pergunta
+├── dados/                      gerado pelo pipeline
 │   ├── bronze/                 imutável, uma pasta por fonte, data no nome
-│   │   ├── olist/              9 tabelas + proveniencia.jsonl
-│   │   └── cidades/            3 tabelas + proveniencia.jsonl
-│   ├── prata/                  Parquet, uma pasta por fonte
-│   │   ├── olist/              pedidos, pedidos_por_mes, itens, avaliacoes,
-│   │   │                       clientes, vendedores, produtos, geolocalizacao
-│   │   ├── cidades/            municipios
-│   │   └── proveniencia.jsonl  decisões de cada execução
-│   └── ouro/                   modelagem e entrega (unidade 2)
-├── src/
-│   ├── ingerir.py              ingestão Kaggle (Olist e Brazil Cities)
-│   ├── ler_dados.py
-│   ├── explorar.py             relatórios de perfil
-│   ├── limpeza.py              funções que servem a qualquer fonte
-│   ├── transformar_olist.py
-│   └── transformar_cidades.py
-├── relatorios/                 gerado por código, fora do versionamento
+│   ├── prata/                  Parquet: olist/, cidades/, enriquecido/
+│   └── ouro/                   projeto.duckdb, esquemas prata e ouro
+├── relatorios/                 gerado por explorar.py
+├── pipeline.log                log do pipeline
 ├── requirements.txt
 └── README.md
 ```
 
-Sobe para o GitHub: código, README e os arquivos `proveniencia.jsonl`.
-Fica de fora o que o código refaz: prata, ouro e relatórios.
+Todos os caminhos ficam em `src/config.py`, calculados a partir do próprio
+arquivo: os scripts funcionam qualquer que seja a pasta de onde são chamados.
+
+Os módulos se importam em um sentido só: `pipeline` chama as etapas, as
+etapas usam `limpeza` e `juncao`, e todos leem `config`. `config` não importa
+ninguém, e `limpeza` não conhece nenhuma etapa.
+
+**Por que `dashboard/` fica fora de `src/`.** O que está em `src/` produz
+dado. O painel só lê a camada Ouro, abre o banco em modo somente leitura e é
+executado por outro programa, o `streamlit`. Ele não importa nada de `src/`:
+é cliente do pipeline, não uma etapa dele.
+
+Sobe para o GitHub: código, README e os arquivos `proveniencia.jsonl`. Fica
+de fora o que o código refaz: prata, banco, relatórios e logs.
 
 Os arquivos de dados da bronze também ficam de fora, por decisão: são cerca
 de 132 MB, um deles com 61 MB, e as duas fontes são versionadas no Kaggle, de
 onde `ingerir.py` as recupera. A bronze atual corresponde à versão 2 do Olist
-e à versão 5 do Brazil Cities.
+e à versão 5 do Brazil Cities. Extrações novas gravam a versão no campo
+`versao_fonte` da proveniência; as linhas de 10/09/2026 são anteriores a ele.
+
+Uma segunda extração, em 22/11/2026, pelo pipeline completo, trouxe as mesmas
+versões (Olist 2, Brazil Cities 5): os 12 arquivos são idênticos byte a byte
+aos de 10/09. A bronze guarda as duas, como manda a regra da imutabilidade, e
+a prata é feita sempre a partir da mais recente.
 
 ---
 
@@ -204,7 +260,9 @@ marcado; dúvida fica, é marcada e é escrita aqui.
 - **pedidos** (99.441 → 99.441)
   - Datas convertidas com formato declarado (`%Y-%m-%d %H:%M:%S`): nenhuma
     inválida.
-  - `order_status` virou categoria.
+  - `order_status` virou categoria sem ordem: `unavailable` e `canceled` não
+    são etapas depois de `delivered`. A lista de status válidos é conferida:
+    nenhum valor fora dela.
   - 1.382 pedidos com datas fora de ordem marcados em `datas_inconsistentes`,
     não removidos. Dúvida: a data errada pode ser só a da transportadora ou a
     da aprovação. Os prazos não usam essas duas datas.
@@ -214,9 +272,11 @@ marcado; dúvida fica, é marcada e é escrita aqui.
     dezembro seria calculada contra outubro sem avisar.
   - 5 meses com menos de 100 pedidos marcados em `poucos_pedidos`. Dúvida:
     são o começo, a lacuna e o fim da coleta, não queda de vendas.
-  - 3 variações anuladas porque o mês anterior tinha menos de 100 pedidos:
-    seriam divisão por quase zero (de 1 pedido em dezembro de 2016 para 800
-    em janeiro de 2017 daria +79.900%).
+  - 5 variações anuladas porque o mês ou o anterior tem menos de 100 pedidos.
+    Com a base pequena, seria divisão por quase zero (de 1 pedido em dezembro
+    de 2016 para 800 em janeiro de 2017 daria +79.900%). Com o próprio mês
+    pequeno, a queda mediria o fim da coleta, não as vendas (de 6.512 em agosto
+    de 2018 para 16 em setembro daria −99,8%).
 - **itens** (112.650 → 112.650)
   - Faixa de domínio: preço maior que zero, frete maior ou igual a zero.
     Nenhuma linha removida. Os 383 fretes zero ficam: são frete grátis.
@@ -244,6 +304,8 @@ marcado; dúvida fica, é marcada e é escrita aqui.
   - `lenght` → `length` nos nomes de coluna.
   - Peso e medidas iguais a zero viram ausentes (4).
   - Categoria ausente mantida (610): não foi coletada na fonte.
+  - `product_category_name` virou categoria (73 valores): é uma das três
+    explicações da pergunta, e o uso dela é agrupar.
 - **geolocalizacao** (1.000.163 → 19.011)
   - 261.831 linhas idênticas removidas.
   - 27 pontos fora do território brasileiro removidos (latitude de −34 a 6,
@@ -300,9 +362,9 @@ marcado; dúvida fica, é marcada e é escrita aqui.
 | cidades/municipios | 5.578 → 5.570 | 81 → 22 | 3,2 → 0,5 MB |
 
 As colunas a mais são atributos derivados, marcas de extremo e de dúvida e a
-UF corrigida dos vendedores. No Parquet,
-cada coluna volta com o tipo certo: datas como data, `order_status`, UF e
-urbanização como categoria, atraso como inteiro.
+UF corrigida dos vendedores. No Parquet, cada coluna volta com o tipo certo:
+datas como data, `order_status`, categoria do produto, UF e urbanização como
+categoria, atraso como inteiro.
 
 ### Valores extremos: IQR contra escore padronizado
 
@@ -332,8 +394,8 @@ unidade da série mensal.
 Uma linha por mês, com pedidos, entregues, atrasados, `pct_atrasados` e
 prazo médio. `variacao_pct` compara os pedidos de cada mês com os do mês
 anterior: é a variação no tempo da aula 6, feita com o tempo do próprio
-Olist. Ausente no primeiro mês, por definição, e quando o mês anterior tem
-menos de 100 pedidos.
+Olist. Ausente no primeiro mês, por definição, e quando o mês ou o anterior
+tem menos de 100 pedidos.
 
 ### prazo_entrega_dias
 Dias entre a compra e a entrega ao cliente. Mede a experiência real do
@@ -362,7 +424,10 @@ Vendedor e comprador na mesma UF. Separa entrega local de interestadual.
 Usa `seller_state_corrigida`, não a UF declarada.
 
 ### tem_comentario
-O cliente escreveu texto na avaliação. Serve para medir engajamento.
+O cliente escreveu texto na avaliação. Serve para achar as avaliações cujo
+texto pode explicar a nota: 58,9% dos pedidos atrasados têm comentário, contra
+39,3% dos entregues no prazo, e a nota média de quem comenta é menor (3,67
+contra 4,38).
 
 ### densidade_hab_km2 e agencias_correio_100mil_hab
 Razões que tiram o efeito do tamanho do município. Ausentes quando falta
@@ -391,3 +456,259 @@ Série mensal (meses com pelo menos 100 pedidos): o pico é novembro de 2017,
 mês da Black Friday, com 7.544 pedidos, 62,9% a mais que outubro. O
 percentual de atrasados vai de 0,7% (outubro de 2016) a 19,0% (março de
 2018).
+
+---
+
+## Enriquecimento: a junção das tabelas
+
+A pergunta cruza informações que estão em tabelas diferentes: atraso e nota
+(pedidos e avaliações), distância e categoria (itens e produtos) e o município
+de destino (clientes e Brazil Cities). `src/enriquecer.py` junta tudo em
+`dados/prata/enriquecido/itens_enriquecidos.parquet`. Continua sendo prata:
+é mais uma tabela tratada, com informação de duas fontes.
+
+**O grão.** A tabela da esquerda é sempre `itens`: um item de um pedido. É a
+mais fina, e a distância e a categoria só existem nesse grão. Todas as junções
+são `left` e declaram `validate="many_to_one"`. O resultado tem as mesmas
+112.650 linhas de `itens`. Consequência: atraso e nota do pedido se repetem em
+cada item. Para contar pedidos, conte `order_id` distintos (são 98.666).
+
+Para cada junção, `juncao.py` compara as chaves antes, junta e confere a conta
+depois. Se o número de linhas mudar, o pipeline para.
+
+| Junção | Chave | Itens sem par |
+|---|---|---:|
+| itens + pedidos | `order_id` | 0 |
+| itens + avaliações | `order_id` | 942 |
+| itens + clientes | `customer_id` | 0 |
+| itens + produtos | `product_id` | 0 |
+| itens + municípios | `chave_municipio` = `municipio_ibge` | 552 |
+
+### Quem não casou
+
+- **Pedidos sem item (775).** Não entram na tabela, porque a esquerda é
+  `itens`. São pedidos que nunca tiveram item registrado: 603 `unavailable`,
+  164 `canceled` e 8 em outros status. Não afetam a pergunta: nenhum deles foi
+  entregue.
+- **Itens sem avaliação (942, de 749 pedidos).** Universos diferentes: o
+  cliente não avaliou. Ficam com `review_score` ausente.
+- **Itens sem município no cadastro (552).** São 489 clientes em 261 chaves
+  distintas, como `bonfim paulista|SP`, `goitacazes|RJ` e `arraial dajuda|BA`.
+  Não é erro de grafia: são distritos (Bonfim Paulista fica em Ribeirão Preto,
+  Arraial d'Ajuda em Porto Seguro). O Olist registra o distrito, e o Brazil
+  Cities só tem municípios. Não se resolve, documenta-se: inventar o município
+  seria criar dado. Esses itens continuam na tabela, com `municipio_ibge`
+  ausente, porque a distância e a categoria deles servem à pergunta.
+
+### Atributo que só existe depois da junção
+
+`pedidos_mil_hab`: pedidos do período inteiro (set/2016 a out/2018) por mil
+habitantes do município de destino. A contagem vem do Olist e a população do
+Brazil Cities: nenhuma das fontes tem o atributo sozinha. Mede quanto o
+e-commerce já chega ao município, uma característica do destino que pode
+explicar a logística.
+
+Existe para 4.024 municípios, com mediana de 0,27 pedido por mil habitantes.
+O máximo (2,04, em Ibiam/SC) vem de um município de 1.959 habitantes:
+em municípios pequenos poucos pedidos movem muito o índice, e ele deve ser
+lido junto com o porte. Na Ouro, o atributo sobe para `dim_municipio`.
+
+---
+
+## Pipeline
+
+`src/pipeline.py` roda as cinco etapas em ordem:
+
+| Etapa | O que faz | Quem faz |
+|---|---|---|
+| `ingestao` | copia os CSVs do Kaggle para a bronze | `ingerir.py` |
+| `transformacao` | trata cada fonte e grava a prata | `transformar_olist.py`, `transformar_cidades.py` |
+| `enriquecimento` | junta as tabelas da prata | `enriquecer.py` |
+| `carga` | copia a prata para o esquema `prata` do DuckDB | `carga.py` |
+| `modelagem` | `dbt run`, conferências, proveniência da Ouro e `dbt test` | dbt e `carga.py` |
+
+Cada etapa registra no log o início, o fim e a duração. Quando uma etapa
+falha, o log grava o erro com o rastro completo e o pipeline para: seguir com
+dado pela metade seria pior. O `dbt` é chamado com `check=True`, então um
+teste que falha também para o pipeline.
+
+A etapa `modelagem` chama o `dbt` do mesmo ambiente virtual que roda o
+pipeline, com `--profiles-dir .`. Assim funciona mesmo com o terminal sem o
+ambiente ativado, e usa o `ecox14/profiles.yml` do projeto, não um perfil
+pessoal.
+
+Isto não é orquestração: não há agendamento, nova tentativa automática nem
+aviso por e-mail. Para um projeto que roda sob demanda, não faz falta.
+
+Tempo medido em 22/11/2026, da transformação ao fim: cerca de 30 segundos
+(transformação 9 s, enriquecimento 2 s, carga 2 s, modelagem 17 s).
+
+---
+
+## Camada Ouro: o modelo
+
+Mora em `dados/ouro/projeto.duckdb`. Dentro do banco, a camada deixa de ser
+pasta e vira esquema: `prata` tem uma cópia de cada Parquet da prata, feita
+por `carga.py`, e `ouro` tem o modelo, construído pelo dbt a partir dela.
+**Toda transformação da Ouro está em `ecox14/models/`, em SQL versionado e
+testado.**
+
+**Frase do grão: uma linha de `fato_item` é um item de um pedido.** A chave é
+o par `pedido_id` + `item_id`. Atraso e nota são do pedido e se repetem em
+cada item; somar ou tirar média deles por linha pesa mais o pedido com mais
+itens. Medidas por pedido usam `count(distinct pedido_id)`.
+
+| Modelo | Tipo | Grão | Linhas (22/11/2026) |
+|---|---|---|---:|
+| `dim_municipio` | dimensão, tabela | um município | 5.570 |
+| `dim_produto` | dimensão, tabela | um produto | 32.951 |
+| `fato_item` | fato, tabela | um item de um pedido | 112.650 |
+| `vw_item_completo` | view de consulta | um item de um pedido | 112.650 |
+
+```text
+dim_produto (1) ──< (N) fato_item (N) >── (1) dim_municipio
+   produto_id            pedido_id, item_id       municipio_id
+```
+
+- **`fato_item`** guarda as medidas: preço, frete, distância, prazos, atraso,
+  nota. Vem de `prata.itens_enriquecidos`. Diferente do projeto de
+  referência, ela não filtra quem não casou: os 552 itens de distrito ficam
+  com `municipio_id` ausente, porque a distância e a categoria deles servem à
+  pergunta. O teste `relationships` ignora valores ausentes.
+- **`dim_municipio`** descreve o destino: porte, IDHM, PIB per capita,
+  densidade, tipologia rural-urbana, agências dos Correios e
+  `pedidos_mil_hab`. Vem de `prata.municipios`.
+- **`dim_produto`** descreve o produto: categoria, peso e medidas.
+- **`vw_item_completo`** junta a fato às duas dimensões com `LEFT JOIN`, para
+  que o item sem município não suma da consulta. É a tabela que o painel lê.
+
+Os nomes técnicos das fontes (`CITY`, `review_score`, `order_item_id`) viram
+nomes de negócio na Ouro (`nome`, `nota`, `item_id`). Ficou de fora uma
+dimensão de tempo: o projeto só precisa do mês, que já está na fato como
+`mes_compra`.
+
+### Proveniência da Ouro
+
+A cada construção, a etapa `modelagem` grava uma linha em
+`dados/ouro/proveniencia.jsonl`, logo depois do `dbt run`, com:
+
+- qual registro de `dados/prata/proveniencia.jsonl` produziu cada Parquet lido;
+- a execução do dbt (versão, `invocation_id`, status de cada modelo);
+- o commit do código e se havia alteração não commitada em `src/` ou `ecox14/`;
+- as linhas de cada modelo e o resultado das conferências.
+
+Assim a cadeia fecha: a Ouro aponta para a prata, que aponta para a bronze,
+que aponta para a fonte no Kaggle.
+
+### Documentação navegável
+
+O dbt gera um site com a descrição de cada modelo e coluna, a mesma escrita
+em `schema.yml` ao lado dos testes, e o grafo da linhagem. De dentro de
+`ecox14/`, depois do pipeline:
+
+```
+dbt docs generate --profiles-dir .
+dbt docs serve --profiles-dir .
+```
+
+O segundo comando abre o site no navegador. Os arquivos gerados ficam em
+`ecox14/target/`, que não é versionado.
+
+---
+
+## Testes
+
+Os testes estão no dbt. Um teste é uma consulta que procura o defeito: passa
+quando devolve zero linhas. O pipeline os roda no fim da etapa `modelagem`;
+para rodar só os testes, de dentro de `ecox14/`: `dbt test --profiles-dir .`.
+
+| Teste | Onde | O que garante |
+|---|---|---|
+| `unique` e `not_null` em `dim_municipio.municipio_id` | `schema.yml` | um município por chave |
+| `unique` e `not_null` em `dim_produto.produto_id` | `schema.yml` | um produto por chave |
+| `not_null` em `pedido_id`, `item_id`, `produto_id`, `mes_compra` da fato | `schema.yml` | toda medida tem pedido, item, produto e mês |
+| `relationships` de `fato_item.produto_id` e `fato_item.municipio_id` | `schema.yml` | nenhuma chave da fato aponta para o vazio |
+| `accepted_values` em `nota`, `status_pedido`, `faixa_distancia`, `porte` | `schema.yml` | só valores da escala ou da lista |
+| `not_null` em `dim_municipio.uf` | `schema.yml` | todo município tem UF |
+| `unique` e `not_null` nas chaves de `prata.municipios` e `prata.produtos` | `sources.yml` | a entrada da Ouro já chega com chave limpa |
+| `grao_fato_item` | `tests/` | o par pedido e item não se repete (chave composta: não há teste pronto) |
+| `atrasado_coerente` | `tests/` | `atrasado` é verdadeiro exatamente quando `atraso_dias` é positivo |
+
+Na execução de 22/11/2026, os 21 testes passaram. Um teste de controle,
+escrito para falhar, fez o dbt sair com erro, como esperado; ele foi
+apagado depois.
+
+Além dos testes, `carga.conferir_ouro()` repete três conferências em Python
+(pares repetidos, itens sem produto e município órfão) e grava o resultado na
+proveniência. Se alguma der diferente de zero, o pipeline para.
+
+Não há testes automatizados para o código Python da bronze e da prata. As
+conferências delas são as contagens registradas no log e na proveniência.
+
+---
+
+## O painel
+
+```
+streamlit run dashboard/painel.py
+```
+
+Rode a partir da raiz, com o ambiente ativado e o pipeline já executado. Sem
+o banco, o painel mostra um aviso e para. Sem ativar o ambiente, no Windows,
+chame o executável dele direto: `.venv\Scripts\streamlit.exe run dashboard/painel.py`.
+
+- **Filtros**, na barra lateral: UF do cliente e intervalo de meses. O
+  padrão começa em janeiro de 2017 e termina em agosto de 2018, onde a série
+  já é contínua.
+- **Quatro cartões**: pedidos entregues, percentual de atrasados, nota média e
+  nota dos pedidos atrasados, com a diferença para os entregues no prazo.
+- **As três explicações da pergunta**: percentual de atraso por faixa de
+  distância, por porte do município e por categoria do produto.
+- **A série mensal** do percentual de atrasados.
+
+Todo SQL está em `dashboard/consultas.py`, uma função por pergunta, com os
+filtros passados como parâmetro, nunca concatenados ao texto. As contas são
+feitas pelo banco. O painel abre o banco com `read_only=True`, para não
+travar o arquivo quando o pipeline roda. As consultas ficam em cache durante
+a sessão: depois de rodar o pipeline de novo, reinicie o painel.
+
+O rodapé diz de onde vem o dado e quando a Ouro foi construída, lido da
+proveniência.
+
+---
+
+## Primeiros resultados
+
+Com o painel no padrão (jan/2017 a ago/2018, todas as UFs), sobre 96.204
+pedidos entregues:
+
+| Explicação | O que aparece |
+|---|---|
+| Atraso e nota | 6,8% dos pedidos atrasaram. A nota média cai de 4,29 (no prazo) para 2,27 (atrasado). |
+| Distância | O atraso sobe de 4,5% (até 183 km) para 9,0% (acima de 792 km). Com vendedor e comprador na mesma UF, 4,5%; em UFs diferentes, 8,0%. |
+| Município | O atraso cresce com o porte: 3,9% nos municípios muito pequenos, 6,9% nos muito grandes. Nos distritos sem cadastro, 18,5%. |
+| Categoria | Variação menor: entre as categorias com pelo menos 300 pedidos, de 4,3% (`malas_acessorios`) a 11,8% (`audio`). |
+
+São associações, não causas. O porte e a distância andam juntos com a UF:
+filtrando só SP, o efeito da distância quase desaparece, porque quase todos
+os vendedores estão no próprio estado. Separar uma explicação da outra é o
+próximo passo da análise.
+
+---
+
+## Governança
+
+**De onde vem cada número.** Do Olist e do Brazil Cities, pelo caminho que os
+arquivos `proveniencia.jsonl` registram, camada por camada.
+
+**Dado pessoal.** O Olist publica os pedidos anonimizados: clientes e
+vendedores aparecem como códigos, sem nome, documento ou endereço completo. O
+projeto usa só o prefixo de cinco dígitos do CEP, que indica uma região, e
+não uma casa. O Brazil Cities é agregado por município. Mesmo assim, por
+cuidado com a LGPD: o projeto não tenta reidentificar ninguém, não cruza os
+códigos com outras bases e não publica os dados, só o código que os
+reconstrói a partir do Kaggle.
+
+**Se um número estiver errado.** A proveniência da Ouro guarda o commit do
+código e a versão da prata usados em cada construção. Dá para reconstruir
+como qualquer número do painel foi calculado.

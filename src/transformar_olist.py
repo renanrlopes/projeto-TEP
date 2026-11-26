@@ -9,14 +9,17 @@ O tempo do projeto vem daqui: cinco datas por pedido, de set/2016 a
 out/2018. Alem das tabelas, grava pedidos_por_mes, a serie mensal.
 
 Como executar, a partir da raiz do projeto:
-    python src/transformar_olist.py
+    python src/pipeline.py transformacao     (ou o pipeline inteiro)
 """
+
+import logging
 
 import pandas as pd
 
 import limpeza
+from config import BRONZE_OLIST as BRONZE
 
-BRONZE = limpeza.BRONZE / "olist"
+log = logging.getLogger(__name__)
 FORMATO_DATA = "%Y-%m-%d %H:%M:%S"
 
 # Territorio brasileiro, ilhas oceanicas incluidas.
@@ -77,8 +80,9 @@ MAPA_CIDADES = {
     "juzeiro do norte|CE": "juazeiro do norte|CE",
 }
 
-ORDEM_STATUS = ["created", "approved", "invoiced", "processing",
-                "shipped", "delivered", "unavailable", "canceled"]
+# Sem ordem: 'unavailable' e 'canceled' nao sao etapas depois de 'delivered'.
+STATUS_VALIDOS = ["created", "approved", "invoiced", "processing",
+                  "shipped", "delivered", "unavailable", "canceled"]
 
 # A sequencia real do pedido. A data prevista fica de fora: nao e uma etapa.
 ETAPAS_DO_PEDIDO = ["order_purchase_timestamp", "order_approved_at",
@@ -114,7 +118,7 @@ def padronizar_cidade(df, coluna_cidade, coluna_uf):
     cidade = tirar_sufixo_uf(cidade, df[coluna_uf])
     # So digitos e um CEP; com @ e um e-mail. 'quilometro 14 do mutum' e distrito de verdade.
     invalida = cidade.str.contains(r"^\d+$|@", regex=True)
-    print(f"  {coluna_cidade}: {invalida.sum()} nomes que nao sao cidade (CEP, e-mail)")
+    log.info(f"  {coluna_cidade}: {invalida.sum()} nomes que nao sao cidade (CEP, e-mail)")
     cidade = cidade.mask(invalida)
     chave = limpeza.chave_municipio(cidade, df[coluna_uf])
     df["chave_municipio"] = limpeza.aplicar_mapa(chave, MAPA_CIDADES)
@@ -134,14 +138,14 @@ def tratar_pedidos(df):
     df = limpeza.conferir_chave(df, "order_id")
     datas = [c for c in df.columns if c.startswith("order_") and c not in ("order_id", "order_status")]
     df = limpeza.converter_datas(df, datas, FORMATO_DATA)
-    df = limpeza.tipar_categoria(df, "order_status", ORDEM_STATUS)
+    df = limpeza.tipar_categoria(df, "order_status", STATUS_VALIDOS)
 
     # Duvida: datas fora de ordem. Mantem e marca.
     df = limpeza.marcar_fora_de_ordem(df, ETAPAS_DO_PEDIDO, "datas_inconsistentes")
     compra = df["order_purchase_timestamp"]
     entrega = df["order_delivered_customer_date"]
     sem_data = (df["order_status"] == "delivered") & entrega.isna()
-    print("  'delivered' sem data de entrega:", sem_data.sum())
+    log.info("  'delivered' sem data de entrega: %s", sem_data.sum())
 
     # Atributos derivados: respondem diretamente a pergunta.
     # AAAA-MM: como o aaaammdd da bronze, a ordem alfabetica e a cronologica.
@@ -150,9 +154,9 @@ def tratar_pedidos(df):
     df["prazo_prometido_dias"] = dias(df["order_estimated_delivery_date"], compra).round(1)
     df["atraso_dias"] = (entrega.dt.normalize() - df["order_estimated_delivery_date"]).dt.days.astype("Int64")
     df["atrasado"] = (df["atraso_dias"] > 0).astype("boolean")
-    print("  atrasados:", int(df["atrasado"].sum()), "de", df["atraso_dias"].notna().sum(), "entregues")
+    log.info("  atrasados: %s de %s entregues", int(df["atrasado"].sum()), df["atraso_dias"].notna().sum())
 
-    print("  extremos:")
+    log.info("  extremos:")
     df = limpeza.comparar_extremos(df, "prazo_entrega_dias")
     return df
 
@@ -162,8 +166,8 @@ def tratar_itens(df):
     df = limpeza.converter_datas(df, ["shipping_limit_date"], FORMATO_DATA)
     df = limpeza.remover_erros(df, "price", 0.01, float("inf"))
     df = limpeza.remover_erros(df, "freight_value", 0, float("inf"))
-    print("  frete zero (gratis, mantido):", (df["freight_value"] == 0).sum())
-    print("  extremos:")
+    log.info('  frete zero (gratis, mantido): %s', (df["freight_value"] == 0).sum())
+    log.info("  extremos:")
     df = limpeza.comparar_extremos(df, "price")
     df = limpeza.comparar_extremos(df, "freight_value")
     return df
@@ -176,8 +180,8 @@ def tratar_avaliacoes(df):
     df = limpeza.remover_erros(df, "review_score", 1, 5)
     mais_de_uma = df["order_id"].duplicated(keep=False)
     divergentes = df[mais_de_uma].groupby("order_id")["review_score"].nunique().gt(1).sum()
-    print("  pedidos com mais de uma avaliacao:", df.loc[mais_de_uma, "order_id"].nunique(),
-          f"({divergentes} com notas diferentes)")
+    log.info("  pedidos com mais de uma avaliacao: %s (%s com notas diferentes)",
+             df.loc[mais_de_uma, "order_id"].nunique(), divergentes)
     df = df.sort_values("review_answer_timestamp", ascending=False)
     df = limpeza.conferir_chave(df, "order_id")
     df["tem_comentario"] = df["review_comment_message"].notna()
@@ -206,8 +210,10 @@ def tratar_produtos(df):
     df.columns = df.columns.str.replace("lenght", "length")
     medidas = ["product_weight_g", "product_length_cm", "product_height_cm", "product_width_cm"]
     df = limpeza.zeros_para_ausentes(df, medidas)
-    print("  sem categoria (mantidos):", df["product_category_name"].isna().sum())
-    print("  extremos:")
+    log.info('  sem categoria (mantidos): %s', df["product_category_name"].isna().sum())
+    # Uma das tres explicacoes da pergunta: o uso dela e agrupar.
+    df = limpeza.tipar_categoria(df, "product_category_name")
+    log.info("  extremos:")
     df = limpeza.comparar_extremos(df, "product_weight_g")
     return df
 
@@ -226,7 +232,7 @@ def tratar_geolocalizacao(df):
                   uf=("geolocation_state", lambda s: s.mode().iat[0]))
              .reset_index()
              .rename(columns={"geolocation_zip_code_prefix": "zip_code_prefix"}))
-    print("  prefixos de CEP:", len(geo))
+    log.info('  prefixos de CEP: %s', len(geo))
     return geo
 
 
@@ -249,10 +255,10 @@ def corrigir_uf_vendedores(vendedores, clientes, geo):
 
     vendedores["uf_duvida"] = diverge & dupla_existe
     vendedores["seller_state_corrigida"] = declarada.where(~corrigir, uf_do_cep)
-    print("  UF contradiz o CEP:", diverge.sum(), "| corrigidas:", corrigir.sum(),
-          "| duvida (marcadas):", vendedores["uf_duvida"].sum())
+    log.info("  UF contradiz o CEP: %s | corrigidas: %s | duvida (marcadas): %s",
+             diverge.sum(), corrigir.sum(), vendedores["uf_duvida"].sum())
 
-    print("  chave recalculada com a UF corrigida:")
+    log.info("  chave recalculada com a UF corrigida:")
     vendedores = padronizar_cidade(vendedores, "seller_city", "seller_state_corrigida")
     return limpeza.tipar_categoria(vendedores, "seller_state_corrigida")
 
@@ -279,10 +285,11 @@ def derivar_distancia(itens, pedidos, clientes, vendedores, geo):
         origem[:, 0], origem[:, 1], destino[:, 0], destino[:, 1]).round(1)
     itens["mesmo_estado"] = (itens["seller_id"].map(uf_vendedor)
                              == cliente.map(uf_cliente))
-    print("  itens sem distancia (CEP fora da geolocalizacao):", itens["distancia_km"].isna().sum())
+    log.info("  itens sem distancia (CEP fora da geolocalizacao): %s",
+             itens["distancia_km"].isna().sum())
     itens = limpeza.faixa_por_quartil(
         itens, "distancia_km", ["muito perto", "perto", "longe", "muito longe"])
-    print(itens["distancia_km"].describe().round(1).to_string())
+    log.debug("\n%s", itens["distancia_km"].describe().round(1).to_string())
     return itens
 
 
@@ -307,15 +314,17 @@ def resumir_por_mes(pedidos):
 
     # Duvida: mes com poucos pedidos. Mantem e marca.
     mes["poucos_pedidos"] = mes["pedidos"] < MINIMO_PEDIDOS_MES
-    print("  meses com poucos pedidos (marcados):",
-          mes.loc[mes["poucos_pedidos"], "mes_compra"].tolist())
+    log.info("  meses com poucos pedidos (marcados): %s",
+             mes.loc[mes["poucos_pedidos"], "mes_compra"].tolist())
 
     mes = limpeza.variacao_no_tempo(mes, "mes_compra", "pedidos")
-    base_pequena = mes["poucos_pedidos"].shift(1, fill_value=True)
-    print("  variacoes anuladas por base pequena:", (mes["variacao_pct"].notna() & base_pequena).sum())
-    mes["variacao_pct"] = mes["variacao_pct"].mask(base_pequena).round(1)
+    # Mes ou mes anterior com poucos pedidos: a variacao mede a cobertura da coleta, nao as vendas.
+    sem_base = mes["poucos_pedidos"] | mes["poucos_pedidos"].shift(1, fill_value=True)
+    log.info("  variacoes anuladas por poucos pedidos: %s",
+             (mes["variacao_pct"].notna() & sem_base).sum())
+    mes["variacao_pct"] = mes["variacao_pct"].mask(sem_base).round(1)
 
-    print(mes.to_string(index=False))
+    log.debug("\n%s", mes.to_string(index=False))
     return mes
 
 
@@ -325,7 +334,7 @@ def resumir_por_mes(pedidos):
 TABELAS = {
     "orders": ("pedidos", tratar_pedidos, [
         "datas convertidas com formato declarado",
-        "order_status como categoria",
+        "order_status como categoria sem ordem, com lista de status validos",
         "datas fora de ordem, aprovacao incluida, marcadas em datas_inconsistentes, nao removidas",
         "derivados: mes_compra, prazo_entrega_dias, prazo_prometido_dias, atraso_dias, atrasado",
     ]),
@@ -353,6 +362,7 @@ TABELAS = {
         "colunas 'lenght' renomeadas para 'length'",
         "peso e medidas zero viram ausentes",
         "categoria ausente mantida",
+        "product_category_name como categoria",
     ]),
     "geolocation": ("geolocalizacao", tratar_geolocalizacao, [
         "linhas identicas removidas",
@@ -365,33 +375,32 @@ TABELAS = {
 def main():
     prata, registro = {}, {}
     for tabela, (nome, tratar, decisoes) in TABELAS.items():
-        print(f"\n=== {tabela} ===")
+        log.info("=== %s ===", tabela)
         df, origem = ler(tabela)
         antes = len(df)
         df = limpeza.tirar_espacos(df)
         prata[nome] = tratar(df)
         registro[nome] = (origem, antes, decisoes)
 
-    print("\n=== UF dos vendedores contra o CEP ===")
+    log.info("=== UF dos vendedores contra o CEP ===")
     prata["vendedores"] = corrigir_uf_vendedores(
         prata["vendedores"], prata["clientes"], prata["geolocalizacao"])
 
-    print("\n=== distancia vendedor -> comprador ===")
+    log.info("=== distancia vendedor -> comprador ===")
     prata["itens"] = derivar_distancia(
         prata["itens"], prata["pedidos"], prata["clientes"],
         prata["vendedores"], prata["geolocalizacao"])
 
-    print("\n=== pedidos por mes ===")
+    log.info("=== pedidos por mes ===")
     prata["pedidos_por_mes"] = resumir_por_mes(prata["pedidos"])
     origem, antes, _ = registro["pedidos"]
     registro["pedidos_por_mes"] = (origem, antes, [
         "uma linha por mes de compra, calendario completo de set/2016 a out/2018",
         "mes sem nenhum pedido entra com zero, para a variacao nao pular o mes",
         f"meses com menos de {MINIMO_PEDIDOS_MES} pedidos marcados em poucos_pedidos",
-        "derivado: variacao_pct de pedidos contra o mes anterior; ausente quando a base e pequena",
+        "derivado: variacao_pct de pedidos contra o mes anterior; ausente quando o mes ou o anterior tem poucos pedidos",
     ])
 
-    print()
     for nome, df in prata.items():
         origem, antes, decisoes = registro[nome]
         destino = limpeza.salvar(df, "olist", nome)
@@ -399,5 +408,8 @@ def main():
 
 
 if __name__ == "__main__":
+    import config
+
+    config.configurar_log()
     main()
 

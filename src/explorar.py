@@ -3,20 +3,14 @@ from pathlib import Path
 import pandas as pd
 from data_profiling import ProfileReport
 
-RAIZ = Path(__file__).resolve().parents[1]
-BRONZE = RAIZ / "dados" / "bronze"
-RELATORIOS = RAIZ / "relatorios"
+import config
+import limpeza
 
-
-def mais_recente(fonte: str, tabela: str) -> Path:
-    arquivos = sorted((BRONZE / fonte).glob(f"{tabela}_*.csv"))
-    if not arquivos:
-        raise FileNotFoundError(f"bronze vazia: {fonte}/{tabela}")
-    return arquivos[-1]
+RELATORIOS = config.RELATORIOS
 
 
 def gerar(caminho: Path, fonte: str) -> Path:
-    df = pd.read_csv(caminho, sep=None, engine="python")
+    df = pd.read_csv(caminho)
     perfil = ProfileReport(df, title=f"{fonte} · {caminho.stem}")
 
     saida = RELATORIOS / fonte
@@ -36,7 +30,7 @@ def main():
     ]
 
     for fonte, tabela in alvos:
-        caminho = mais_recente(fonte, tabela)
+        caminho = limpeza.mais_recente(config.BRONZE / fonte, f"{tabela}_*.csv")
         print("perfilando:", fonte, caminho.name)
         print("  →", gerar(caminho, fonte))
 

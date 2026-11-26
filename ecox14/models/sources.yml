@@ -1,0 +1,26 @@
+version: 2
+
+# Onde o grafo comeca: tabelas que o dbt le, mas nao constroi. Quem as
+# cria no esquema prata e src/carga.py, a partir dos Parquets da prata.
+sources:
+  - name: prata
+    schema: prata
+    tables:
+      - name: municipios
+        description: Municipios do Brazil Cities tratados, um por chave cidade|UF.
+        columns:
+          - name: chave_municipio
+            data_tests:
+              - unique
+              - not_null
+      - name: produtos
+        description: Produtos do Olist tratados, um por product_id.
+        columns:
+          - name: product_id
+            data_tests:
+              - unique
+              - not_null
+      - name: itens_enriquecidos
+        description: >
+          Itens de pedido juntados a pedidos, avaliacoes, clientes, produtos
+          e municipios (src/enriquecer.py). Um item de pedido por linha.

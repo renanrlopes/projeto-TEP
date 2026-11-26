@@ -1,0 +1,14 @@
+# Perfil de conexao do dbt, versionado junto com o projeto.
+#
+# O pipeline roda o dbt de dentro de ecox14/ com --profiles-dir ., entao
+# este arquivo vale mesmo que exista um ~/.dbt/profiles.yml. O caminho do
+# banco e relativo a esta pasta e funciona em qualquer maquina. Nao ha
+# senha: o DuckDB e um arquivo local.
+ecox14:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: ../dados/ouro/projeto.duckdb
+      schema: ouro
+      threads: 1

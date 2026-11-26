@@ -5,15 +5,15 @@ Se menciona, fica no script daquela fonte. Se nao, e deste modulo.
 """
 
 import json
+import logging
 from datetime import datetime
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-RAIZ = Path(__file__).resolve().parents[1]
-BRONZE = RAIZ / "dados" / "bronze"
-PRATA = RAIZ / "dados" / "prata"
+from config import PRATA, PROVENIENCIA_PRATA, RAIZ
+
+log = logging.getLogger(__name__)
 
 
 # Carregar - Lê o CSV mais recente da bronze
@@ -28,7 +28,7 @@ def mais_recente(pasta, padrao):
 def carregar(pasta, padrao, **opcoes):
     caminho = mais_recente(pasta, padrao)
     df = pd.read_csv(caminho, **opcoes)
-    print("lido:", caminho.name, df.shape)
+    log.info('lido: %s %s', caminho.name, df.shape)
     return df, caminho
 
 
@@ -63,7 +63,7 @@ def aplicar_mapa(serie, mapa):
     """Troca variantes pelo valor canonico.
     O que nao estiver no mapa fica como esta."""
     trocas = serie.isin(mapa.keys()).sum()
-    print("  valores trocados pelo mapa:", trocas)
+    log.info('  valores trocados pelo mapa: %s', trocas)
     return serie.replace(mapa)
 
 
@@ -72,15 +72,15 @@ def conferir_chave(df, chave):
     """Mostra quem repetiu antes de apagar. Chave repetida costuma ser
     sintoma de outro problema, nao a doenca."""
     repetidas = df.duplicated(subset=chave).sum()
-    print("  chaves repetidas:", repetidas)
+    log.info('  chaves repetidas: %s', repetidas)
     if repetidas:
-        print(df[df.duplicated(subset=chave, keep=False)].sort_values(chave).head(10))
+        log.debug("\n%s", df[df.duplicated(subset=chave, keep=False)].sort_values(chave).head(10))
     return df.drop_duplicates(subset=chave)
 
 # Tira linhas com todas as colunas iguais
 def remover_linhas_identicas(df):
     identicas = df.duplicated().sum()
-    print("  linhas identicas removidas:", identicas)
+    log.info('  linhas identicas removidas: %s', identicas)
     return df.drop_duplicates()
 
 
@@ -92,7 +92,7 @@ def zeros_para_ausentes(df, colunas):
         zeros = (df[c] == 0).sum()
         total += zeros
         df[c] = df[c].mask(df[c] == 0)
-    print("  zeros convertidos em ausentes:", total)
+    log.info('  zeros convertidos em ausentes: %s', total)
     return df
 
 # Converte com formato declarado, sem a biblioteca adivinhar, e conta as inválidas
@@ -101,7 +101,7 @@ def converter_datas(df, colunas, formato):
     for c in colunas:
         antes = df[c].isna().sum()
         df[c] = pd.to_datetime(df[c], format=formato, errors="coerce")
-        print(f"  {c}: {df[c].isna().sum() - antes} datas invalidas")
+        log.info(f"  {c}: {df[c].isna().sum() - antes} datas invalidas")
     return df
 
 # Marca as linhas em que uma etapa vem antes de uma etapa anterior
@@ -112,18 +112,19 @@ def marcar_fora_de_ordem(df, colunas, marca):
     for i, anterior in enumerate(colunas):
         for seguinte in colunas[i + 1:]:
             invertidas = df[seguinte] < df[anterior]
-            print(f"  {seguinte} antes de {anterior}: {invertidas.sum()}")
+            log.info(f"  {seguinte} antes de {anterior}: {invertidas.sum()}")
             df[marca] = df[marca] | invertidas
-    print(f"  {marca} (marcadas, nao removidas): {df[marca].sum()}")
+    log.info(f"  {marca} (marcadas, nao removidas): {df[marca].sum()}")
     return df
 
 # Transforma em categoria, com ou sem ordem; o que está fora da lista vira ausente
-def tipar_categoria(df, coluna, ordem=None):
-    """Com ordem, comparar e ordenar funcionam. Fora da lista vira ausente."""
+def tipar_categoria(df, coluna, validos=None, ordenada=False):
+    """Fora da lista de validos vira ausente. ordenada=True faz comparar e ordenar
+    funcionarem: so faz sentido quando a escala tem ordem natural."""
     antes = df[coluna].isna().sum()
-    df[coluna] = pd.Categorical(df[coluna], categories=ordem, ordered=ordem is not None)
-    if ordem is not None:
-        print(f"  {coluna} fora da escala:", df[coluna].isna().sum() - antes)
+    df[coluna] = pd.Categorical(df[coluna], categories=validos, ordered=ordenada)
+    if validos is not None:
+        log.info("  %s fora da lista: %s", coluna, df[coluna].isna().sum() - antes)
     return df
 
 
@@ -138,7 +139,7 @@ def limites_iqr(serie):
 def marcar_extremos(df, coluna):
     baixo, alto = limites_iqr(df[coluna])
     df[coluna + "_extremo"] = (df[coluna] < baixo) | (df[coluna] > alto)
-    print(f"  {coluna}: IQR marca {df[coluna + '_extremo'].sum()}"
+    log.info(f"  {coluna}: IQR marca {df[coluna + '_extremo'].sum()}"
           f" (fora de {baixo:.2f} a {alto:.2f})")
     return df
 
@@ -146,7 +147,7 @@ def marcar_extremos(df, coluna):
 def marcar_zscore(df, coluna, limite=3):
     z = (df[coluna] - df[coluna].mean()) / df[coluna].std()
     df[coluna + "_z"] = z.abs() > limite
-    print(f"  {coluna}: z acima de {limite} marca {df[coluna + '_z'].sum()}")
+    log.info(f"  {coluna}: z acima de {limite} marca {df[coluna + '_z'].sum()}")
     return df
 
 
@@ -156,7 +157,7 @@ def comparar_extremos(df, coluna):
     df = marcar_zscore(df, coluna)
     so_iqr = (df[coluna + "_extremo"] & ~df[coluna + "_z"]).sum()
     so_z = (~df[coluna + "_extremo"] & df[coluna + "_z"]).sum()
-    print(f"  {coluna}: so o IQR marca {so_iqr}, so o z marca {so_z}")
+    log.info(f"  {coluna}: so o IQR marca {so_iqr}, so o z marca {so_z}")
     return df
 
 #Remove só o que está fora de uma faixa de domínio (longitude, nota de 1 a 5)
@@ -164,7 +165,7 @@ def remover_erros(df, coluna, minimo, maximo):
     """A faixa vem do dominio, nao da estatistica.
     Ausente nao e erro de faixa: fica, e e tratado em outro lugar."""
     valido = df[coluna].between(minimo, maximo) | df[coluna].isna()
-    print(f"  {coluna} fora de {minimo} a {maximo}, removidas:", (~valido).sum())
+    log.info("  %s fora de %s a %s, removidas: %s", coluna, minimo, maximo, (~valido).sum())
     return df[valido].copy()
 
 
@@ -174,7 +175,7 @@ def completar_meses(df, coluna, contagens):
     calendario, a variacao compararia dezembro com outubro sem avisar."""
     todos = pd.period_range(df[coluna].min(), df[coluna].max(), freq="M").strftime("%Y-%m")
     faltando = sorted(set(todos) - set(df[coluna]))
-    print("  meses sem nenhum registro:", faltando)
+    log.info('  meses sem nenhum registro: %s', faltando)
     df = df.set_index(coluna).reindex(todos).rename_axis(coluna).reset_index()
     df[contagens] = df[contagens].fillna(0).astype(int)
     return df
@@ -213,20 +214,26 @@ def salvar(df, fonte, nome):
     pasta.mkdir(parents=True, exist_ok=True)
     destino = pasta / f"{nome}.parquet"
     df.to_parquet(destino, index=False)
-    print("salvo em:", destino.relative_to(RAIZ), df.shape)
+    log.info('salvo em: %s %s', destino.relative_to(RAIZ), df.shape)
     return destino
 
 #Proveniência da prata: linhas antes e depois e lista de decisões
-def registrar(origem, destino, antes, depois, decisoes):
+def registrar(origem, destino, antes, depois, decisoes, **extras):
+    """origem e um arquivo, ou uma lista deles quando a tabela junta varias.
+    extras entram no registro como estao (contagens de juncao, por exemplo)."""
+    if isinstance(origem, (list, tuple)):
+        origem = [o.name for o in origem]
+    else:
+        origem = origem.name
     info = {
-        "origem": origem.name,
+        "origem": origem,
         "arquivo_prata": str(destino.relative_to(PRATA).as_posix()),
         "linhas_antes": int(antes),
         "linhas_depois": int(depois),
         "decisoes": decisoes,
+        **extras,
         "transformado_em": datetime.now().isoformat(timespec="seconds"),
     }
-    caminho = PRATA / "proveniencia.jsonl"
-    with caminho.open("a", encoding="utf-8") as f:
+    with PROVENIENCIA_PRATA.open("a", encoding="utf-8") as f:
         f.write(json.dumps(info, ensure_ascii=False) + "\n")
     return info

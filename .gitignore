@@ -1,7 +1,5 @@
 # ---------------------------------------------------------------
 # .gitignore do projeto
-# Renomeie este arquivo para .gitignore (com o ponto na frente)
-# e coloque na raiz do projeto.
 # ---------------------------------------------------------------
 
 # Dados: ficam apenas na sua maquina, nunca no GitHub.
@@ -19,6 +17,7 @@ relatorios/
 dados/bronze/*/*
 !dados/bronze/*/proveniencia.jsonl
 !dados/prata/proveniencia.jsonl
+!dados/ouro/proveniencia.jsonl
 
 # Arquivos gerados pelo Python
 __pycache__/
@@ -34,3 +33,10 @@ venv/
 # Credenciais: nunca versione senhas ou chaves de acesso
 .env
 kaggle.json
+
+# Logs: mudam a cada execucao.
+pipeline.log
+logs/
+
+# Interface do DuckDB baixada de duckdb.org: e programa, nao codigo do projeto.
+duckdb.exe

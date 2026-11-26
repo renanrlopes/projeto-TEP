@@ -1,25 +1,35 @@
+"""
+Camada bronze: copia os CSVs do Kaggle como vieram, com a data no nome.
+
+Nada aqui altera ou apaga um arquivo da bronze: cada extracao grava
+arquivos novos e uma linha nova em proveniencia.jsonl.
+
+Como executar, a partir da raiz do projeto:
+    python src/pipeline.py ingestao     (ou o pipeline inteiro)
+"""
+
 import json
+import logging
 import shutil
 from datetime import date, datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
 
-RAIZ = Path(__file__).resolve().parents[1]      # projeto-TEP/
-BRONZE = RAIZ / "dados" / "bronze"
+from config import BRONZE, FONTES_KAGGLE, RAIZ
+
+# O token fica no .env, fora do Git. Precisa estar carregado antes do
+# import do kagglehub, que le a variavel de ambiente ao ser importado.
 load_dotenv(RAIZ / ".env")
 
-import kagglehub
+import kagglehub  # noqa: E402
 
-FONTES = {
-    "olist": "olistbr/brazilian-ecommerce",
-    "cidades": "crisparada/brazilian-cities",
-}
+log = logging.getLogger(__name__)
 
 
 def baixar(dataset: str) -> Path:
     cache = Path(kagglehub.dataset_download(dataset))
-    print("baixado em:", cache)
+    log.info('baixado em: %s', cache)
     return cache
 
 
@@ -33,7 +43,7 @@ def localizar(pasta: Path) -> dict[str, Path]:
         nome = a.stem.lower().replace("olist_", "").replace("_dataset", "")
         mapa[nome] = a
 
-    print(f"{len(mapa)} encontrados: {', '.join(sorted(mapa))}")
+    log.info(f"{len(mapa)} encontrados: {', '.join(sorted(mapa))}")
     return mapa
 
 
@@ -49,6 +59,7 @@ def copiar(origem: Path, fonte: str, nome: str) -> Path:
 def registrar(dataset: str, origem: Path, destino: Path, fonte: str) -> Path:
     info = {
         "fonte": dataset,
+        "versao_fonte": origem.parent.name,     # o kagglehub guarda em .../versions/N
         "arquivo_origem": origem.name,
         "arquivo_bronze": destino.name,
         "bytes": destino.stat().st_size,
@@ -61,14 +72,17 @@ def registrar(dataset: str, origem: Path, destino: Path, fonte: str) -> Path:
 
 
 def main():
-    for fonte, dataset in FONTES.items():
-        print(f"\n=== {fonte} ===")
+    for fonte, dataset in FONTES_KAGGLE.items():
+        log.info("=== %s ===", fonte)
         cache = baixar(dataset)
         for nome, origem in sorted(localizar(cache).items()):
             destino = copiar(origem, fonte, nome)
             registrar(dataset, origem, destino, fonte)
-            print(f"  {destino.name:40} {destino.stat().st_size / 1e6:6.1f} MB")
+            log.info(f"  {destino.name:40} {destino.stat().st_size / 1e6:6.1f} MB")
 
 
 if __name__ == "__main__":
+    import config
+
+    config.configurar_log()
     main()

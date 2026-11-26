@@ -6,14 +6,17 @@ as hipoteses do projeto: porte, localizacao, desenvolvimento, grau de
 urbanizacao e infraestrutura postal do municipio de destino.
 
 Como executar, a partir da raiz do projeto:
-    python src/transformar_cidades.py
+    python src/pipeline.py transformacao     (ou o pipeline inteiro)
 """
+
+import logging
 
 import pandas as pd
 
 import limpeza
+from config import BRONZE_CIDADES as BRONZE
 
-BRONZE = limpeza.BRONZE / "cidades"
+log = logging.getLogger(__name__)
 PADRAO = "brazil_cities_rev2022_*.csv"
 
 # Hipoteses -> colunas. O resto das 81 colunas fica na bronze.
@@ -69,7 +72,7 @@ ORDEM_URBANIZACAO = [
 
 
 def selecionar_colunas(df):
-    print("colunas: de", df.shape[1], "para", len(COLUNAS))
+    log.info("colunas: de %s para %s", df.shape[1], len(COLUNAS))
     return df[COLUNAS].copy()
 
 
@@ -81,7 +84,7 @@ def criar_chave(df):
 
 def separar_nao_municipios(df):
     e_municipio = ~df["chave_municipio"].isin(NAO_MUNICIPIOS)
-    print("  nao municipios separados:", (~e_municipio).sum())
+    log.info('  nao municipios separados: %s', (~e_municipio).sum())
     return df[e_municipio].copy()
 
 
@@ -92,8 +95,8 @@ def combinar_duplicados(df):
     Nessas linhas, POST_OFFICES zero nao conta como valor: a metade vazia
     tambem vem zerada, e o zero venceria a contagem real da outra metade."""
     repetidas = df.duplicated("chave_municipio", keep=False)
-    print("  linhas do mesmo municipio:", repetidas.sum(),
-          "->", df.loc[repetidas, "chave_municipio"].nunique(), "municipios")
+    log.info("  linhas do mesmo municipio: %s -> %s municipios",
+             repetidas.sum(), df.loc[repetidas, "chave_municipio"].nunique())
     df["POST_OFFICES"] = df["POST_OFFICES"].mask(repetidas & (df["POST_OFFICES"] == 0))
     df["_ausentes"] = df.isna().sum(axis=1)
     df = df.sort_values(["chave_municipio", "_ausentes"])
@@ -106,7 +109,7 @@ def combinar_duplicados(df):
 def corrigir_capital(df):
     """A base marca como capital homonimos em outra UF (Belem/PB, Palmas/PR)."""
     certo = df["chave_municipio"].isin(CAPITAIS).astype(int)
-    print("  CAPITAL corrigida em", (df["CAPITAL"] != certo).sum(), "linhas")
+    log.info("  CAPITAL corrigida em %s linhas", (df["CAPITAL"] != certo).sum())
     df["CAPITAL"] = certo.astype(bool)
     return df
 
@@ -115,7 +118,7 @@ def marcar_correio_zero(df):
     """Duvida: zero agencias pode ser real em municipio pequeno, mas tambem
     aparece em Serra/ES, com 500 mil habitantes. Mantem e marca."""
     df["correio_zero_duvida"] = df["POST_OFFICES"] == 0
-    print("  POST_OFFICES igual a zero (marcados):", df["correio_zero_duvida"].sum())
+    log.info('  POST_OFFICES igual a zero (marcados): %s', df["correio_zero_duvida"].sum())
     return df
 
 
@@ -126,7 +129,7 @@ def derivar(df):
     # Faixa a partir de continuo: porte do municipio, sem corte arbitrario.
     df = limpeza.faixa_por_quartil(
         df, "ESTIMATED_POP", ["muito pequeno", "pequeno", "grande", "muito grande"])
-    print(df.groupby("ESTIMATED_POP_faixa", observed=True)["ESTIMATED_POP"]
+    log.debug("\n%s", df.groupby("ESTIMATED_POP_faixa", observed=True)["ESTIMATED_POP"]
             .agg(["min", "max", "size"]).to_string())
     return df
 
@@ -138,37 +141,37 @@ def main():
     df = limpeza.tirar_espacos(df)
     df = selecionar_colunas(df)
 
-    print("chave:")
+    log.info("chave:")
     df = criar_chave(df)
     df = separar_nao_municipios(df)
 
-    print("ausentes:")
+    log.info("ausentes:")
     df = limpeza.zeros_para_ausentes(df, SEM_ZERO)
     # Antes de combinar: '0' e 'Sem classificação' nao podem vencer o valor real da outra linha.
-    df = limpeza.tipar_categoria(df, "RURAL_URBAN", ORDEM_URBANIZACAO)
+    df = limpeza.tipar_categoria(df, "RURAL_URBAN", ORDEM_URBANIZACAO, ordenada=True)
 
-    print("duplicados:")
+    log.info("duplicados:")
     df = combinar_duplicados(df)
     df = limpeza.conferir_chave(df, "chave_municipio")
 
-    print("consistencia e tipos:")
+    log.info("consistencia e tipos:")
     df = corrigir_capital(df)
     df = marcar_correio_zero(df)
     df = limpeza.tipar_categoria(df, "STATE")
 
-    print("erros de dominio:")
+    log.info("erros de dominio:")
     df = limpeza.remover_erros(df, "IDHM", 0, 1)
     # Territorio brasileiro, ilhas oceanicas incluidas (Noronha fica a -32,4).
     df = limpeza.remover_erros(df, "LAT", -34, 6)
     df = limpeza.remover_erros(df, "LONG", -74, -28)
 
-    print("atributos derivados e extremos:")
+    log.info("atributos derivados e extremos:")
     df = derivar(df)
     df = limpeza.comparar_extremos(df, "GDP_CAPITA")
     df = limpeza.comparar_extremos(df, "densidade_hab_km2")
 
-    print("ausentes que ficaram:")
-    print(df.isna().sum()[lambda s: s > 0].to_string())
+    log.info("ausentes que ficaram:")
+    log.debug("\n%s", df.isna().sum()[lambda s: s > 0].to_string())
 
     destino = limpeza.salvar(df, "cidades", "municipios")
     limpeza.registrar(origem, destino, antes, len(df), [
@@ -187,4 +190,7 @@ def main():
 
 
 if __name__ == "__main__":
+    import config
+
+    config.configurar_log()
     main()

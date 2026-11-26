@@ -1,0 +1,21 @@
+# Projeto dbt: constroi a camada Ouro dentro de dados/ouro/projeto.duckdb.
+# O dbt so escreve o SELECT de cada modelo e entrega ao DuckDB; quem le os
+# arquivos e abre o banco continua sendo o Python (src/carga.py).
+name: 'ecox14'
+version: '1.0.0'
+
+# Precisa ser igual ao nome do topo de profiles.yml.
+profile: 'ecox14'
+
+model-paths: ["models"]
+test-paths: ["tests"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+models:
+  ecox14:
+    # Fato e dimensoes sao gravadas como tabela: sao consultadas o tempo
+    # todo pelo painel. A view de consulta troca isso no proprio arquivo.
+    +materialized: table

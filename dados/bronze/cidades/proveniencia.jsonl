@@ -4,3 +4,6 @@
 {"fonte": "crisparada/brazilian-cities", "arquivo_origem": "BRAZIL_CITIES.csv", "arquivo_bronze": "brazil_cities_20260910.csv", "bytes": 2355728, "extraido_em": "2026-09-10T16:10:02"}
 {"fonte": "crisparada/brazilian-cities", "arquivo_origem": "BRAZIL_CITIES_REV2022.CSV", "arquivo_bronze": "brazil_cities_rev2022_20260910.csv", "bytes": 3224193, "extraido_em": "2026-09-10T16:10:02"}
 {"fonte": "crisparada/brazilian-cities", "arquivo_origem": "Data_Dictionary.csv", "arquivo_bronze": "data_dictionary_20260910.csv", "bytes": 10640, "extraido_em": "2026-09-10T16:10:02"}
+{"fonte": "crisparada/brazilian-cities", "versao_fonte": "5", "arquivo_origem": "BRAZIL_CITIES.csv", "arquivo_bronze": "brazil_cities_20261122.csv", "bytes": 2355728, "extraido_em": "2026-11-22T21:16:31"}
+{"fonte": "crisparada/brazilian-cities", "versao_fonte": "5", "arquivo_origem": "BRAZIL_CITIES_REV2022.CSV", "arquivo_bronze": "brazil_cities_rev2022_20261122.csv", "bytes": 3224193, "extraido_em": "2026-11-22T21:16:31"}
+{"fonte": "crisparada/brazilian-cities", "versao_fonte": "5", "arquivo_origem": "Data_Dictionary.csv", "arquivo_bronze": "data_dictionary_20261122.csv", "bytes": 10640, "extraido_em": "2026-11-22T21:16:31"}

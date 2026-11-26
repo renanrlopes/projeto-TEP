@@ -1,0 +1,177 @@
+# Documentacao e testes da camada Ouro.
+#
+# A descricao de cada coluna e a mesma que aparece no site do
+# dbt docs. Fica ao lado do teste: se o modelo muda, as duas mudam
+# no mesmo lugar.
+#
+# NOTA SOBRE vw_item_completo
+# A view nao tem teste proprio de proposito. Ela so junta a fato as
+# duas dimensoes, e o que poderia dar errado nessa juncao ja esta
+# testado nas tabelas: chave unica nas dimensoes (a juncao nao duplica
+# linhas) e relationships na fato (nenhuma chave aponta para o vazio).
+
+version: 2
+
+models:
+
+  - name: dim_municipio
+    description: >
+      Municipios brasileiros, um por linha. Origem: Brazil Cities (Kaggle),
+      tratado na prata. Descreve o municipio de destino do pedido, a
+      terceira explicacao candidata da pergunta norteadora.
+    columns:
+      - name: municipio_id
+        description: Chave cidade|UF, sem acento e em minuscula (ex. sao paulo|SP).
+        data_tests:
+          - unique
+          - not_null
+      - name: nome
+        description: Nome do municipio como a fonte grafa, com acento.
+      - name: uf
+        description: Sigla da unidade da federacao.
+        data_tests:
+          - not_null
+      - name: capital
+        description: Verdadeiro para as 27 capitais, recalculado pela lista oficial.
+      - name: populacao
+        description: Populacao estimada pelo IBGE.
+      - name: porte
+        description: Quartil da populacao estimada. Cortes em 5.454, 11.590 e 25.291 habitantes.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['muito pequeno', 'pequeno', 'grande', 'muito grande']
+      - name: area_km2
+        description: Area do municipio, em quilometros quadrados.
+      - name: densidade_hab_km2
+        description: Populacao estimada dividida pela area.
+      - name: idhm
+        description: Indice de desenvolvimento humano municipal, de 0 a 1.
+      - name: idhm_renda
+        description: Componente de renda do IDHM.
+      - name: pib_per_capita
+        description: PIB por habitante, em reais.
+      - name: tipologia_rural_urbana
+        description: Classificacao rural-urbana do IBGE. Ausente onde a fonte trazia '0' ou 'Sem classificacao'.
+      - name: agencias_correio
+        description: Agencias dos Correios no municipio. Zero e mantido e marcado como duvida na prata.
+      - name: agencias_correio_100mil_hab
+        description: Agencias dos Correios por 100 mil habitantes.
+      - name: latitude
+        description: Latitude da sede, em graus.
+      - name: longitude
+        description: Longitude da sede, em graus.
+      - name: pedidos_mil_hab
+        description: >
+          Pedidos do periodo (set/2016 a out/2018) por mil habitantes. Vem da
+          juncao entre as duas fontes, feita na prata. Ausente nos municipios
+          sem nenhum pedido no Olist.
+
+  - name: dim_produto
+    description: Produtos vendidos no Olist, um por linha.
+    columns:
+      - name: produto_id
+        description: Identificador do produto no Olist.
+        data_tests:
+          - unique
+          - not_null
+      - name: categoria
+        description: Categoria do produto, em portugues, como o Olist grafa. Ausente em 610 produtos.
+      - name: peso_g
+        description: Peso em gramas. Zero virou ausente na prata.
+      - name: comprimento_cm
+        description: Comprimento da embalagem, em centimetros.
+      - name: altura_cm
+        description: Altura da embalagem, em centimetros.
+      - name: largura_cm
+        description: Largura da embalagem, em centimetros.
+      - name: fotos
+        description: Quantidade de fotos no anuncio.
+
+  - name: fato_item
+    description: >
+      Um item de um pedido por linha (grao). Atraso e nota sao do pedido e
+      se repetem em cada item; para medidas por pedido, conte pedido_id
+      distintos.
+    columns:
+      - name: pedido_id
+        description: Identificador do pedido no Olist.
+        data_tests:
+          - not_null
+      - name: item_id
+        description: Posicao do item dentro do pedido, comecando em 1.
+        data_tests:
+          - not_null
+      - name: produto_id
+        description: Produto do item. Aponta para dim_produto.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_produto')
+                field: produto_id
+      - name: vendedor_id
+        description: Vendedor que despachou o item.
+      - name: municipio_id
+        description: >
+          Municipio de destino. Aponta para dim_municipio. Ausente quando o
+          cliente mora num distrito que nao esta no cadastro (552 itens).
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_municipio')
+                field: municipio_id
+      - name: uf_cliente
+        description: UF do cliente, como o Olist registra.
+      - name: mes_compra
+        description: Mes da compra, no formato AAAA-MM.
+        data_tests:
+          - not_null
+      - name: status_pedido
+        description: Situacao do pedido na fonte.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['created', 'approved', 'invoiced', 'processing',
+                         'shipped', 'delivered', 'unavailable', 'canceled']
+      - name: preco
+        description: Preco do item, em reais. Sempre positivo.
+      - name: frete
+        description: Frete do item, em reais. Zero e frete gratis.
+      - name: distancia_km
+        description: >
+          Distancia em linha reta entre o CEP do vendedor e o do cliente.
+          Ausente quando um dos CEPs nao esta na geolocalizacao.
+      - name: faixa_distancia
+        description: Quartil da distancia.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['muito perto', 'perto', 'longe', 'muito longe']
+      - name: mesmo_estado
+        description: Vendedor e cliente na mesma UF, com a UF do vendedor corrigida pelo CEP.
+      - name: prazo_entrega_dias
+        description: Dias da compra ate a entrega. Ausente em pedido nao entregue.
+      - name: prazo_prometido_dias
+        description: Dias da compra ate a data prevista informada ao cliente.
+      - name: atraso_dias
+        description: Dias entre a entrega e a data prevista. Positivo e atraso.
+      - name: atrasado
+        description: Verdadeiro quando atraso_dias e positivo. E a variavel-resposta da pergunta.
+      - name: datas_inconsistentes
+        description: Alguma etapa do pedido tem data anterior a da etapa que a precede. Marcado, nao removido.
+      - name: nota
+        description: Nota da avaliacao do cliente, de 1 a 5. Ausente em pedido sem avaliacao.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5]
+                quote: false
+      - name: tem_comentario
+        description: O cliente escreveu comentario na avaliacao.
+
+  - name: vw_item_completo
+    description: >
+      A fato com as colunas descritivas das dimensoes ao lado, para quem vai
+      consultar. E a tabela que o painel le. Sem teste proprio de proposito:
+      ver nota no topo deste arquivo.
